@@ -323,42 +323,61 @@ public class ShreksEateryPOS extends JFrame {
     }
 
     private void placeOrder() {
-        double total = Double.parseDouble(totalField.getText());
-        if (total <= 0) {
-            JOptionPane.showMessageDialog(this, "Please add items before placing an order.", "Empty Order", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
+        
+    double total = Double.parseDouble(totalField.getText());
+    if (total <= 0) {
+        JOptionPane.showMessageDialog(this, "Please add items before placing an order.", "Empty Order", JOptionPane.WARNING_MESSAGE);
+        return;
+    }
+    double cash;
+    try { cash = Double.parseDouble(cashField.getText().trim()); }
+    catch (NumberFormatException e) {
+        JOptionPane.showMessageDialog(this, "Please enter a valid cash payment first.", "Payment Required", JOptionPane.WARNING_MESSAGE);
+        return;
+    }
+    if (cash < total) {
+        JOptionPane.showMessageDialog(this, "Cash entered is less than the total!", "Payment Error", JOptionPane.ERROR_MESSAGE);
+        return;
+    }
+    double change = cash - total;
+    changeField.setText(df.format(change));
 
-        double cash;
-        try {
-            cash = Double.parseDouble(cashField.getText().trim());
-        } catch (NumberFormatException e) {
-            JOptionPane.showMessageDialog(this, "Please enter a valid cash payment first.", "Payment Required", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
+    // --- SAVE TO DATABASE ---
+    try (java.sql.Connection conn = DBConnection.getConnection()) {
+        // 1. Insert into orders, get the new order_id
+        String orderSql = "INSERT INTO orders (total_amount, cash_amount, change_amount) VALUES (?, ?, ?)";
+        java.sql.PreparedStatement ps = conn.prepareStatement(orderSql, java.sql.Statement.RETURN_GENERATED_KEYS);
+        ps.setDouble(1, total);
+        ps.setDouble(2, cash);
+        ps.setDouble(3, change);
+        ps.executeUpdate();
 
-        if (cash < total) {
-            JOptionPane.showMessageDialog(this, "Cash entered is less than the total!", "Payment Error", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
+        java.sql.ResultSet rs = ps.getGeneratedKeys();
+        int orderId = -1;
+        if (rs.next()) orderId = rs.getInt(1);
 
-        double change = cash - total;
-        changeField.setText(df.format(change));
-
-        // Accumulate sold items and sales total for the day
+        // 2. Insert each item
+        String itemSql = "INSERT INTO order_items (order_id, item_id, quantity, price) VALUES (?, ?, ?, ?)";
+        java.sql.PreparedStatement ps2 = conn.prepareStatement(itemSql);
         for (int i = 0; i < 9; i++) {
-            itemsSoldToday[i] += quantities[i];
+            if (quantities[i] > 0) {
+                ps2.setInt(1, orderId);
+                ps2.setInt(2, i + 1); // Garden Salad = 1, Fried Chicken = 2, etc.
+                ps2.setInt(3, quantities[i]);
+                ps2.setDouble(4, itemPrices[i]);
+                ps2.executeUpdate();
+                itemsSoldToday[i] += quantities[i];
+            }
         }
         totalSalesToday += total;
+        JOptionPane.showMessageDialog(this, "Order Placed Successfully!\nOrder ID: " + orderId + "\nTotal: " + df.format(total), "Receipt - Shrek's Eatery", JOptionPane.INFORMATION_MESSAGE);
+    } catch (Exception e) {
+        e.printStackTrace();
+        JOptionPane.showMessageDialog(this, "Database Error: " + e.getMessage(), "DB Error", JOptionPane.ERROR_MESSAGE);
+        return;
+    }
+    resetOrder();
 
-        JOptionPane.showMessageDialog(this,
-            "Order Placed Successfully!\nTotal: " + df.format(total) +
-            "\nCash: " + df.format(cash) +
-            "\nChange: " + df.format(change),
-            "Receipt - Shrek's Eatery",
-            JOptionPane.INFORMATION_MESSAGE);
-
-        resetOrder();
     }
 
     private void resetOrder() {
